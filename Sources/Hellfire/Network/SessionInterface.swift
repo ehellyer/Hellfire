@@ -109,18 +109,18 @@ public class SessionInterface: NSObject {
                                     statusCode: StatusCode?,
                                     error: Error?,
                                     requestURL: URL?) -> ServiceError {
-        let requestCancelled = (error as NSError?)?.code == HellfireError.userCancelled
-        let error = error ?? HellfireError.generalError
+        
         let serviceError = ServiceError(requestURL: requestURL,
                                         error: error,
                                         statusCode: statusCode,
-                                        responseBody: data,
-                                        userCancelledRequest: requestCancelled)
+                                        responseBody: data)
+        
         if let serviceErrorHandler = self.serviceErrorHandler {
             serviceErrorHandler(serviceError)
         } else {
             self.defaultServiceErrorHandler(serviceError)
         }
+        
         return serviceError
     }
     
@@ -270,7 +270,7 @@ public class SessionInterface: NSObject {
         }
     }
     
-    //MARK: - Public API Async/Await Data fetch
+    //MARK: - Public API Async/Await DataResponse
     
     public func execute(_ request: NetworkRequest) async throws -> DataResponse {
         if let cachedResponse = hasCachedResponse(forRequest: request) {
@@ -297,7 +297,7 @@ public class SessionInterface: NSObject {
         return dataResponse
     }
     
-    //MARK: - Public API Async/Await JSONSerializable fetch
+    //MARK: - Public API Async/Await JSONSerializableResponse
     
     public func execute<T: JSONSerializable>(_ request: NetworkRequest) async throws -> JSONSerializableResponse<T> {
         
@@ -336,7 +336,7 @@ public class SessionInterface: NSObject {
         }
     }
 
-    //MARK: - Public API Async/Completion block Data fetch
+    //MARK: - Public API completion block DataResponse
     
     /// Executes the network request asynchronously as a [URLSessionDataTask](apple-reference-documentation://ls%2Fdocumentation%2Ffoundation%2FURLSessionDataTask), intended to be a relatively short request.
     ///
@@ -371,13 +371,12 @@ public class SessionInterface: NSObject {
         let taskIdentifier = UUID()
         let requestItem = RequestItem(requestIdentifier: taskIdentifier,
                                       taskIdentifier: task.taskIdentifier)
-        try self.db.insert(requestItem: requestItem)
         task.taskDescription = requestItem.requestIdentifier.uuidString
         task.resume()
         return taskIdentifier
     }
     
-    //MARK: - Public API Async/Completion block JSONSerializable fetch
+    //MARK: - Public API completion block JSONSerializableResponse
     
     /// Executes the network request asynchronously as a [URLSessionDataTask](apple-reference-documentation://ls%2Fdocumentation%2Ffoundation%2FURLSessionDataTask), intended to be a relatively short request.
     ///
@@ -413,7 +412,6 @@ public class SessionInterface: NSObject {
         let taskIdentifier = UUID()
         let requestItem = RequestItem(requestIdentifier: taskIdentifier,
                                        taskIdentifier: task.taskIdentifier)
-        try self.db.insert(requestItem: requestItem)
         task.taskDescription = requestItem.requestIdentifier.uuidString
         task.resume()
         return  requestItem.requestIdentifier
@@ -520,6 +518,7 @@ extension SessionInterface: URLSessionDataDelegate {
             , let requestItem = try? self.db.fetchRequestItem(byId: requestTaskIdentifier)
             , let fileURL = requestItem.streamBodyURL {
             try? FileManager.default.removeItem(at: fileURL)
+            try? self.db.deleteRequestItem(byId: requestTaskIdentifier)
         }
     }
     
@@ -614,7 +613,7 @@ extension SessionInterface {
         print(errorMessage)
         print("")
         
-        if serviceError.userCancelledRequest {
+        if serviceError.isRequestCancelled {
             print("Request was cancelled.")
         } else {
             var responseAsString = (serviceError.responseBody != nil) ? String(data: serviceError.responseBody!, encoding: String.Encoding.utf8) : ""

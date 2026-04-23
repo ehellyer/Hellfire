@@ -19,8 +19,6 @@ final class MD5HashTests: XCTestCase {
     }
     
     func testMD5Hash_KnownValues() {
-        let hasher = MD5Hash()
-        
         let testCases: [(input: String, expected: String)] = [
             ("", "D41D8CD98F00B204E9800998ECF8427E"),
             ("a", "0CC175B9C0F1B6A831C399E269772661"),
@@ -32,24 +30,23 @@ final class MD5HashTests: XCTestCase {
         ]
         
         for testCase in testCases {
-            let result = hasher.MD5(testCase.input)
+            let result = MD5Hash.md5(testCase.input)
             XCTAssertEqual(result.uppercased(), testCase.expected, "Failed for input: \(testCase.input)")
         }
     }
     
     func testMD5Hash_DifferentInputsProduceDifferentHashes() {
-        let hasher = MD5Hash()
-        let hash1 = hasher.MD5("input one")
-        let hash2 = hasher.MD5("input two")
+
+        let hash1 = MD5Hash.md5("input one")
+        let hash2 = MD5Hash.md5("input two")
         
         XCTAssertNotEqual(hash1, hash2)
     }
     
     func testMD5Hash_SameInputConsistentOutput() {
-        let hasher = MD5Hash()
         let input = "consistency test"
-        let hash1 = hasher.MD5(input)
-        let hash2 = hasher.MD5(input)
+        let hash1 = MD5Hash.md5(input)
+        let hash2 = MD5Hash.md5(input)
         
         XCTAssertEqual(hash1, hash2)
     }

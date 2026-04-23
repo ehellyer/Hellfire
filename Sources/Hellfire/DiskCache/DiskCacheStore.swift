@@ -37,12 +37,10 @@ final class DiskCacheStore: CacheStore {
     
     init(rootPath: URL,
          fileManager: FileManaging = FileManager.default,
-         hasher: MD5Hash = MD5Hash(),
          configuration: DiskCacheConfiguration = DiskCacheConfiguration(policyMaxByteSize: CachePolicyType.defaultByteSizes)) {
         
         self.rootPath = rootPath
         self.fileManager = fileManager
-        self.hasher = hasher
         self.configuration = configuration
         
         self.diskCacheEnabled = self.initializeCacheSettings(config: configuration)
@@ -57,7 +55,6 @@ final class DiskCacheStore: CacheStore {
     
     private let fileManager: FileManaging
     private let rootPath: URL
-    private let hasher: MD5Hash
     private let configuration: DiskCacheConfiguration
     private var policies: [CachePolicyType: CachePolicy] = [:]
     private let accessQueue = DispatchQueue(label: "DiskCacheStore.Serial")
@@ -195,7 +192,7 @@ final class DiskCacheStore: CacheStore {
         let url = request.url.absoluteString
         let languageIdentifier = NSLocale.current.identifier
         let requestString = url + httpBody + languageIdentifier
-        let requestKey = self.hasher.MD5(requestString)
+        let requestKey = MD5Hash.md5(requestString)
         return requestKey
     }
     

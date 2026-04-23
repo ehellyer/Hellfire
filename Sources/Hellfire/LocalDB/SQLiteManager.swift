@@ -12,7 +12,7 @@ internal enum SQLiteError: Error {
     case openDatabase(message: String)
     case prepareStatement(message: String)
     case execution(message: String)
-    case bind(message: String)
+    case binding(message: String)
     case createTable(message: String)
     case databaseNotOpen
 }
@@ -37,7 +37,8 @@ internal class SQLiteManager {
         do {
             try self.fileManager.createDirectoryIfNeeded(at: rootPath)
             try self.openDatabase(at: path)
-            try self.initializeDataBase()
+            try self.initializeDatabase()
+            print("Hellfire Metadata path: \(path.path(percentEncoded: false))")
         } catch {
             fatalError("Unable to create Hellfire metadata database: \(error)")
         }
@@ -46,30 +47,33 @@ internal class SQLiteManager {
     //MARK: - Private API
     
     private var dbHandle: OpaquePointer?
-    private let requestItemTableName = "RequestItem"
-    private let requestItemColumnNames: [String] = ["requestIdentifier", "taskIdentifier", "streamBodyURL", "requestDate"]
+    private let tbl_RequestItem = "RequestItem"
+    private let col_RequestIdentifier = "RequestIdentifier"
+    private let col_TaskIdentifier = "TaskIdentifier"
+    private let col_StreamBodyURL = "StreamBodyURL"
+    private let col_RequestDate = "RequestDate"
     private var fileManager: FileManager = FileManager.default
     private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     
     /// Creates the schema if not exists
-    private func initializeDataBase() throws {
+    private func initializeDatabase() throws {
         guard self.dbHandle != nil else {
             throw SQLiteError.databaseNotOpen
         }
         
         let createTableSQL = """
-            CREATE TABLE IF NOT EXISTS \(requestItemTableName) (
-                \(requestItemColumnNames[0]) TEXT PRIMARY KEY,
-                \(requestItemColumnNames[1]) INTEGER NOT NULL,
-                \(requestItemColumnNames[2]) TEXT,
-                \(requestItemColumnNames[3]) REAL
+            CREATE TABLE IF NOT EXISTS \(tbl_RequestItem) (
+                \(col_RequestIdentifier) TEXT PRIMARY KEY,
+                \(col_TaskIdentifier) INTEGER NOT NULL,
+                \(col_StreamBodyURL) TEXT,
+                \(col_RequestDate) REAL
             );
         """
         
         do {
             try self.execute(sqlStatement: createTableSQL)
         } catch {
-            throw SQLiteError.createTable(message: "Failed to create table [\(requestItemTableName)]: \(error)")
+            throw SQLiteError.createTable(message: "Failed to create table [\(tbl_RequestItem)]: \(error)")
         }
     }
     
@@ -87,7 +91,10 @@ internal class SQLiteManager {
     /// - Parameter path: File path to the database.
     private func openDatabase(at fileURL: URL) throws {
         if sqlite3_open(fileURL.path, &self.dbHandle) != SQLITE_OK {
-            defer { sqlite3_close(self.dbHandle) }
+            defer {
+                sqlite3_close(self.dbHandle)
+                self.dbHandle = nil
+            }
             throw SQLiteError.openDatabase(message: errorMessage)
         }
         //print("Successfully opened connection to database at \(fileURL.path).")
@@ -129,11 +136,16 @@ internal class SQLiteManager {
         return modifiedParameter
     }
     
+    private func bindParameter(value: Binding?, columnName: String, stmtHandle: OpaquePointer?) throws {
+        let idx = try self.index(for: columnName, stmtHandle: stmtHandle)
+        try self.bind(value, paramIdx: idx, stmtHandle: stmtHandle)
+    }
+    
     private func index(for parameter: String, stmtHandle: OpaquePointer?) throws -> Int32 {
         let modifiedParameter = self.parameterize(for: parameter)
         let idx = sqlite3_bind_parameter_index(stmtHandle, modifiedParameter)
         guard idx > 0 else {
-            throw SQLiteError.bind(message: "Parameter \(modifiedParameter) not found.")
+            throw SQLiteError.binding(message: "Parameter \(modifiedParameter) not found.")
         }
         return idx
     }
@@ -157,11 +169,11 @@ internal class SQLiteManager {
             case let value as Bool:
                 try self.bind(value.datatypeValue, paramIdx: paramIdx, stmtHandle: stmtHandle)
             case .some(let value):
-                throw SQLiteError.bind(message: "Failed to bind \(value)")
+                throw SQLiteError.binding(message: "Failed to bind \(value)")
         }
     }
     
-    func getSQLString(from statement: OpaquePointer?) -> String? {
+    private func getSQLString(from statement: OpaquePointer?) -> String? {
         guard let statement = statement else {
             return nil
         }
@@ -184,17 +196,17 @@ internal class SQLiteManager {
         }
         
         let insertSQL = """
-        INSERT INTO \(requestItemTableName) (
-        \(requestItemColumnNames[0]), 
-        \(requestItemColumnNames[1]), 
-        \(requestItemColumnNames[2]), 
-        \(requestItemColumnNames[3])
+        INSERT INTO \(tbl_RequestItem) (
+        \(col_RequestIdentifier), 
+        \(col_TaskIdentifier), 
+        \(col_StreamBodyURL), 
+        \(col_RequestDate)
         )
         VALUES (
-        \(self.parameterize(for: requestItemColumnNames[0])),
-        \(self.parameterize(for: requestItemColumnNames[1])), 
-        \(self.parameterize(for: requestItemColumnNames[2])), 
-        \(self.parameterize(for: requestItemColumnNames[3]))
+        \(self.parameterize(for: col_RequestIdentifier)),
+        \(self.parameterize(for: col_TaskIdentifier)), 
+        \(self.parameterize(for: col_StreamBodyURL)), 
+        \(self.parameterize(for: col_RequestDate))
         );
         """
         
@@ -207,15 +219,11 @@ internal class SQLiteManager {
         defer { sqlite3_finalize(stmtHandle) }
         
         // Bind parameters
-        var idx = try self.index(for: requestItemColumnNames[0], stmtHandle: stmtHandle)
-        try self.bind(requestItem.requestIdentifier.uuidString, paramIdx: idx, stmtHandle: stmtHandle)
-        idx = try self.index(for: requestItemColumnNames[1], stmtHandle: stmtHandle)
-        try self.bind(requestItem.taskIdentifier, paramIdx: idx, stmtHandle: stmtHandle)
-        idx = try self.index(for: requestItemColumnNames[2], stmtHandle: stmtHandle)
-        try self.bind(requestItem.streamBodyURL?.absoluteString, paramIdx: idx, stmtHandle: stmtHandle)
-        idx = try self.index(for: requestItemColumnNames[3], stmtHandle: stmtHandle)
-        try self.bind(Date.now.timeIntervalSince1970, paramIdx: idx, stmtHandle: stmtHandle)
-        
+        try self.bindParameter(value: requestItem.requestIdentifier.uuidString, columnName: col_RequestIdentifier, stmtHandle: stmtHandle)
+        try self.bindParameter(value: requestItem.taskIdentifier, columnName: col_TaskIdentifier, stmtHandle: stmtHandle)
+        try self.bindParameter(value: requestItem.streamBodyURL?.absoluteString, columnName: col_StreamBodyURL, stmtHandle: stmtHandle)
+        try self.bindParameter(value: Date.now.timeIntervalSince1970, columnName: col_RequestDate, stmtHandle: stmtHandle)
+
         //print(getSQLString(from: stmtHandle) ?? "No statement")
         
         // Execute the query
@@ -231,9 +239,9 @@ internal class SQLiteManager {
         }
         
         let querySQL = """
-        SELECT \(requestItemColumnNames[0]), \(requestItemColumnNames[1]), \(requestItemColumnNames[2]), \(requestItemColumnNames[3]) 
-        FROM \(requestItemTableName) 
-        WHERE \(requestItemColumnNames[0]) = \(self.parameterize(for: requestItemColumnNames[0]));
+        SELECT \(col_RequestIdentifier), \(col_TaskIdentifier), \(col_StreamBodyURL), \(col_RequestDate) 
+        FROM \(tbl_RequestItem) 
+        WHERE \(col_RequestIdentifier) = \(self.parameterize(for: col_RequestIdentifier));
         """
 
         var stmtHandle: OpaquePointer?
@@ -243,8 +251,7 @@ internal class SQLiteManager {
         defer { sqlite3_finalize(stmtHandle) }
         
         // Bind the requestIdentifier parameter
-        let idx = try self.index(for: requestItemColumnNames[0], stmtHandle: stmtHandle)
-        try self.bind(requestIdentifier.uuidString, paramIdx: idx, stmtHandle: stmtHandle)
+        try self.bindParameter(value: requestIdentifier.uuidString, columnName: col_RequestIdentifier, stmtHandle: stmtHandle)
         
         //print(getSQLString(from: stmtHandle) ?? "No statement")
         
@@ -272,8 +279,8 @@ internal class SQLiteManager {
         }
         
         let deleteSQL = """
-        DELETE FROM \(requestItemTableName) 
-        WHERE \(requestItemColumnNames[0]) = \(self.parameterize(for: requestItemColumnNames[0]));
+        DELETE FROM \(tbl_RequestItem) 
+        WHERE \(col_RequestIdentifier) = \(self.parameterize(for: col_RequestIdentifier));
         """
         
         var stmtHandle: OpaquePointer?
@@ -283,8 +290,9 @@ internal class SQLiteManager {
         defer { sqlite3_finalize(stmtHandle) }
         
         // Bind the requestIdentifier
-        let idx = try self.index(for: requestItemColumnNames[0], stmtHandle: stmtHandle)
-        try self.bind(requestIdentifier.uuidString, paramIdx: idx, stmtHandle: stmtHandle)
+        try self.bindParameter(value: requestIdentifier.uuidString,
+                               columnName: col_RequestIdentifier,
+                               stmtHandle: stmtHandle)
         
         //print(getSQLString(from: stmtHandle) ?? "No statement")
 

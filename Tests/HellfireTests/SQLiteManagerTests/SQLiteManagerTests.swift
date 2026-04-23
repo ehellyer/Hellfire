@@ -13,7 +13,7 @@ final class SQLiteManagerTests: XCTestCase {
         sqliteManager = nil
     }
 
-    func testInsertAndFetchRequestItem() throws {
+    func testInsertFetchDeleteRequestItem() throws {
         let requestIdentifier = UUID()
         let taskIdentifier = 123
         let streamURL = URL(string: "https://example.com/stream")
@@ -26,6 +26,11 @@ final class SQLiteManagerTests: XCTestCase {
         XCTAssertEqual(fetchedItem?.requestIdentifier, requestIdentifier)
         XCTAssertEqual(fetchedItem?.taskIdentifier, taskIdentifier)
         XCTAssertEqual(fetchedItem?.streamBodyURL, streamURL)
+        
+        try sqliteManager.deleteRequestItem(byId: requestIdentifier)
+        
+        let deletedFetchedItem = try sqliteManager.fetchRequestItem(byId: requestIdentifier)
+        XCTAssertNil(deletedFetchedItem)
     }
 
     func testDeleteRequestItem() throws {
