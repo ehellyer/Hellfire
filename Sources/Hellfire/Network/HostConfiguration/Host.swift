@@ -47,8 +47,8 @@ public struct Host: JSONSerializable {
     ///
     /// Example output: `https://server.domain.com:8080/api/`
     public var fullHostPath: String {
-        let port = (hostPort != nil) ? ":\(hostPort!)" : ""
-        let hostPath = (hostPath != nil) ? "\(ensureTrailingSlash(hostPath!))" : ""
+        let port = hostPort.map { ":\($0)" } ?? ""
+        let hostPath = hostPath.map { ensureTrailingSlash($0) } ?? ""
         return "\(`protocol`)://\(host)\(port)/\(hostPath)"
     }
     
@@ -62,25 +62,9 @@ public struct Host: JSONSerializable {
     }
 }
 
-extension Host: Hashable {
-    
-    /// Hashes the essential components of the `HostConfiguration`.
-    ///
-    /// This enables use in sets or as dictionary keys.
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine(`protocol`)
-        hasher.combine(host)
-        hasher.combine(hostPort ?? -666)
-        hasher.combine(hostPath ?? "")
-    }
-    
-    /// Compares two `Host` instances for equality.
-    ///
-    /// - Note: Equality is determined based on the computed `hashValue`.
-    public static func == (lhs: Host, rhs: Host) -> Bool {
-        return lhs.hashValue == rhs.hashValue
-    }
-}
+/// `Hashable` and `Equatable` are synthesized from every stored property, so two hosts are equal only when protocol, host,
+/// port and path all match.
+extension Host: Hashable {}
 
 extension Host: CustomDebugStringConvertible {
     

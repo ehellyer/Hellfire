@@ -37,7 +37,15 @@ internal enum MD5Hash {
         let bytes = rstrMD5(utf8Array)
         return rstrToHex(bytes)
     }
-    
+
+    /// Performs an MD5 hash on raw bytes and returns the resulting hash as a lowercase hexadecimal string.
+    /// - Parameter input: The bytes to be hashed using the MD5 algorithm.
+    /// - Returns: An MD5 hash of the input bytes as a lowercase hexadecimal string.
+    static func md5(_ input: Data) -> String {
+        let bytes = rstrMD5([UInt8](input))
+        return rstrToHex(bytes)
+    }
+
     //MARK: - Private API
     
     /// Converts a Swift string into an array of UTF-8 bytes.

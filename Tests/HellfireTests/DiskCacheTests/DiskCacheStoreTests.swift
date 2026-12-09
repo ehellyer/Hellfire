@@ -5,133 +5,171 @@
 //  Created by Ed Hellyer on 6/16/25.
 //
 
-import XCTest
+import Foundation
+import Testing
 @testable import Hellfire
 
-final class DiskCacheStoreTests: XCTestCase {
-    
-    override func setUpWithError() throws {
-        // Put setup code here. This method is called before the invocation of each test method in the class.
+@Suite("DiskCacheStore")
+struct DiskCacheStoreTests {
+
+    private func makeStore(_ configuration: DiskCacheConfiguration = DiskCacheConfiguration()) throws -> (DiskCacheStore, URL) {
+        let root = try makeTemporaryDirectory()
+        return (DiskCacheStore(rootPath: root, configuration: configuration), root)
     }
-    
-    override func tearDownWithError() throws {
-        // Put teardown code here. This method is called after the invocation of each test method in the class.
+
+    @Test("Stored data loads back")
+    func storeAndLoad() throws {
+        let (store, _) = try makeStore()
+        store.store(Data("Test Data".utf8), forKey: "k", policy: .day)
+        #expect(store.load(forKey: "k", policy: .day) == Data("Test Data".utf8))
     }
-    
-    func makeRequest(policy: CachePolicyType = .day, url: String = "https://example.com", body: String? = nil) -> NetworkRequest {
-        let data = body?.data(using: .utf8)
-        return NetworkRequest(url: URL(string: url)!, method: .get, cachePolicyType: policy, body: data)
+
+    @Test("Overwriting a key replaces the data and does not double count bytes")
+    func overwrite() throws {
+        let (store, _) = try makeStore()
+        store.store(Data(repeating: 1, count: 100), forKey: "k", policy: .day)
+        store.store(Data(repeating: 2, count: 40), forKey: "k", policy: .day)
+        #expect(store.load(forKey: "k", policy: .day) == Data(repeating: 2, count: 40))
+        #expect(store.bytesUsed(for: .day) == 40)
     }
-    
-    func testStoreAndLoadData_succeeds() {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = DiskCacheStore(rootPath: tempDir)
-        
-        let request = makeRequest()
-        let expectedData = "Test Data".data(using: .utf8)!
-        
-        store.store(expectedData, for: request)
-        let result = store.load(for: request)
-        
-        XCTAssertEqual(result, expectedData)
+
+    @Test("Expired items are removed on load")
+    func expiry() throws {
+        let (store, root) = try makeStore()
+        store.store(Data("old".utf8), forKey: "k", policy: .hour)
+
+        let file = root.appending(component: "HourCache").appending(component: "k.dkc")
+        let old = Date(timeIntervalSinceNow: -Double(CachePolicyType.hour.ttlInSeconds) - 10)
+        try FileManager.default.setAttributes([.creationDate: old], ofItemAtPath: file.path(percentEncoded: false))
+
+        #expect(store.load(forKey: "k", policy: .hour) == nil)
+        #expect(FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) == false)
+        #expect(store.bytesUsed(for: .hour) == 0)
     }
-    
-//    func testLoadExpiredData_returnsNil() {
-//        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-//        let policyType = CachePolicyType.hour
-//        let store = DiskCacheStore(rootPath: tempDir)
-//        
-//        let request = makeRequest(policy: policyType)
-//        let testData = "Old Data".data(using: .utf8)!
-//        store.store(testData, for: request)
-//        
-//        let fileURL = tempDir
-//            .appendingPathComponent(policyType.folderName)
-//            .appendingPathComponent("\(store.generateKey(for: request)).dkc")
-//        
-//        let oldDate = Date(timeIntervalSinceNow: -Double(policyType.ttlInSeconds) - 10)
-//        try? FileManager.default.setAttributes([.creationDate: oldDate], ofItemAtPath: fileURL.path)
-//        
-//        let result = store.load(for: request)
-//        XCTAssertNil(result)
-//    }
-    
-    func testClearPolicy_removesDataOnlyForThatPolicy() {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = DiskCacheStore(rootPath: tempDir)
-        
-        let dayRequest = makeRequest(policy: .day)
-        let weekRequest = makeRequest(policy: .week)
-        let testData = "Some Data".data(using: .utf8)!
-        
-        store.store(testData, for: dayRequest)
-        store.store(testData, for: weekRequest)
-        
-        store.clear(for: .day)
-        
-        XCTAssertNil(store.load(for: dayRequest))
-        XCTAssertEqual(store.load(for: weekRequest), testData)
+
+    @Test("Clearing one policy leaves other policies intact")
+    func clearPolicy() throws {
+        let (store, _) = try makeStore()
+        store.store(Data("d".utf8), forKey: "k", policy: .day)
+        store.store(Data("w".utf8), forKey: "k", policy: .week)
+
+        store.clear(policy: .day)
+
+        #expect(store.load(forKey: "k", policy: .day) == nil)
+        #expect(store.load(forKey: "k", policy: .week) == Data("w".utf8))
     }
-    
-    func testClearAll_removesAllData() {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = DiskCacheStore(rootPath: tempDir)
-        
-        let request1 = makeRequest(policy: .hour)
-        let request2 = makeRequest(policy: .month)
-        let testData = "All gone".data(using: .utf8)!
-        
-        store.store(testData, for: request1)
-        store.store(testData, for: request2)
-        
+
+    @Test("clearAll removes everything")
+    func clearAll() throws {
+        let (store, _) = try makeStore()
+        store.store(Data("a".utf8), forKey: "k", policy: .hour)
+        store.store(Data("b".utf8), forKey: "k", policy: .month)
+
         store.clearAll()
-        
-        XCTAssertNil(store.load(for: request1))
-        XCTAssertNil(store.load(for: request2))
+
+        #expect(store.load(forKey: "k", policy: .hour) == nil)
+        #expect(store.load(forKey: "k", policy: .month) == nil)
     }
-    
-    func testStoreWithDoNotCachePolicy_doesNothing() {
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let store = DiskCacheStore(rootPath: tempDir)
-        
-        let request = makeRequest(policy: .doNotCache)
-        let testData = "Should not store".data(using: .utf8)!
-        
-        store.store(testData, for: request)
-        let result = store.load(for: request)
-        
-        XCTAssertNil(result)
+
+    @Test(".doNotCache and empty data are never stored")
+    func doNotCache() throws {
+        let (store, _) = try makeStore()
+        store.store(Data("x".utf8), forKey: "k", policy: .doNotCache)
+        store.store(Data(), forKey: "empty", policy: .day)
+        #expect(store.load(forKey: "k", policy: .doNotCache) == nil)
+        #expect(store.load(forKey: "empty", policy: .day) == nil)
     }
-        
-    func stressTestDiskCache() {
-        let config = DiskCacheConfiguration(policyMaxByteSize: [CachePolicyType.hour: 1000,
-                                                                .fourHours: 1000,
-                                                                .day: 1000,
-                                                                .week: 1000,
-                                                                .month: 1000,
-                                                                .untilSpaceNeeded: 1000])
-        
-        let processInfo = ProcessInfo.processInfo
-        let appName = processInfo.processName
-        var cacheURL = FileManager.default.urls(for: FileManager.SearchPathDirectory.cachesDirectory,
-                                                in: FileManager.SearchPathDomainMask.userDomainMask).first!
-        cacheURL.append(component: "HellfireDiskCache")
-        cacheURL.append(component: "TestApp_\(appName)")
-        
-        let dc = DiskCacheStore(rootPath: cacheURL, configuration: config)
-        dc.clearAll()
-        
-        for i in 10000000...10006000 {
-            autoreleasepool {
-                let data = "\(i)".data(using: .utf8)!
-                let request1 = NetworkRequest(url: URL(string: "https://www.apple.com/\(i)")!, method: .get, cachePolicyType: .hour, body: data)
-                let request2 = NetworkRequest(url: URL(string: "https://www.apple.com/\(i)")!, method: .get, cachePolicyType: .day, body: data)
-                let request3 = NetworkRequest(url: URL(string: "https://www.apple.com/\(i)")!, method: .get, cachePolicyType: .week, body: data)
-                let _ = dc.store(data, for: request1)
-                let _ = dc.store(data, for: request2)
-                let _ = dc.store(data, for: request3)
+
+    @Test("Exceeding the policy size trims the oldest files to 75%")
+    func trimming() throws {
+        let (store, _) = try makeStore(DiskCacheConfiguration(policyMaxByteSize: [.hour: 1_000]))
+        for index in 0..<15 {
+            store.store(Data(repeating: UInt8(index), count: 100), forKey: "k\(index)", policy: .hour)
+        }
+        #expect(store.bytesUsed(for: .hour) <= 1_000)
+        #expect(store.load(forKey: "k14", policy: .hour) != nil, "The newest item must survive trimming")
+    }
+
+    @Test("Byte usage is restored from disk when a store is reopened")
+    func reopen() throws {
+        let (store, root) = try makeStore()
+        store.store(Data(repeating: 7, count: 123), forKey: "k", policy: .week)
+
+        let reopened = DiskCacheStore(rootPath: root)
+        #expect(reopened.bytesUsed(for: .week) == 123)
+        #expect(reopened.load(forKey: "k", policy: .week) != nil)
+    }
+
+    @Test("Concurrent stores and loads are safe")
+    func concurrency() async throws {
+        let (store, _) = try makeStore()
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<200 {
+                group.addTask {
+                    store.store(Data("\(index)".utf8), forKey: "k\(index % 20)", policy: .day)
+                    _ = store.load(forKey: "k\((index + 7) % 20)", policy: .day)
+                }
             }
         }
+        #expect(store.load(forKey: "k0", policy: .day) != nil)
     }
-    
+
+    @Test("The default store lives under the platform caches directory")
+    func defaultLocation() throws {
+        let store = try #require(DiskCacheStore.makeDefault())
+        store.store(Data("x".utf8), forKey: "hellfire-default-location-test", policy: .hour)
+        let folder = URL.cachesDirectory.appending(components: "Hellfire", HellfireStorage.appIdentifier, "DiskCache", "HourCache")
+        #expect(FileManager.default.fileExists(atPath: folder.appending(component: "hellfire-default-location-test.dkc").path(percentEncoded: false)))
+        store.clear(policy: .hour)
+    }
+}
+
+@Suite("CacheKey")
+struct CacheKeyTests {
+
+    private func request(_ url: String = "https://example.com/items",
+                         method: String = "GET",
+                         headers: [String: String] = [:],
+                         body: Data? = nil) -> URLRequest {
+        var request = URLRequest(url: URL(string: url)!)
+        request.httpMethod = method
+        request.httpBody = body
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        return request
+    }
+
+    @Test("Identical requests produce identical keys")
+    func stable() {
+        #expect(CacheKey.make(for: request()) == CacheKey.make(for: request()))
+    }
+
+    @Test("Header order and name case do not change the key")
+    func headerNormalization() {
+        let a = CacheKey.make(for: request(headers: ["Accept": "json", "X-A": "1"]))
+        let b = CacheKey.make(for: request(headers: ["x-a": "1", "accept": "json"]))
+        #expect(a == b)
+    }
+
+    @Test("Defect 4: different Authorization headers produce different keys")
+    func authorizationChangesKey() {
+        let alice = CacheKey.make(for: request(headers: ["Authorization": "Bearer alice"]))
+        let bob = CacheKey.make(for: request(headers: ["Authorization": "Bearer bob"]))
+        #expect(alice != bob)
+    }
+
+    @Test("Defect 4: non-UTF8 bodies produce distinct keys")
+    func binaryBodies() {
+        let a = CacheKey.make(for: request(method: "POST", body: Data([0xFF, 0xFE, 0x00])))
+        let b = CacheKey.make(for: request(method: "POST", body: Data([0xFF, 0xFE, 0x01])))
+        #expect(a != b)
+    }
+
+    @Test("Method, URL and locale are part of the key")
+    func otherComponents() {
+        #expect(CacheKey.make(for: request(method: "GET")) != CacheKey.make(for: request(method: "POST")))
+        #expect(CacheKey.make(for: request("https://example.com/a")) != CacheKey.make(for: request("https://example.com/b")))
+        #expect(CacheKey.make(for: request(), localeIdentifier: "en_US") != CacheKey.make(for: request(), localeIdentifier: "fr_FR"))
+    }
 }

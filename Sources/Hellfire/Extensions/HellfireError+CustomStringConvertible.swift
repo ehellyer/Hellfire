@@ -12,6 +12,10 @@ extension HellfireError: CustomStringConvertible {
         switch self {
             case .generalError:
                 return "A general error occurred."
+            case .httpStatus(let statusCode):
+                return "The server responded with HTTP status code \(statusCode.map(String.init) ?? "nil")."
+            case .invalidResponse:
+                return "The server response was not an HTTP response."
             case .multipartEncodingFailed(let reason):
                 switch reason {
                     case .formPartURLInvalid(let url):

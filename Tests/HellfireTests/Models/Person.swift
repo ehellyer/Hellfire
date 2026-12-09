@@ -21,15 +21,15 @@ struct Person: JSONSerializable {
     var isAwesome: Bool?
     
     /// Encoded to and decoded from, this format "yyyy-MM-dd"
-    @CodingUses<YearMonthDayFormatter>
+    @DateCoding<YMD>
     var birthdate: Date
     
-    /// Optionally, encoded to and decoded from this format "yyyy-MM-dd'T'HH:mm:ssZ", using this key "apt_time".
-    @OptionalCoding<CodingUses<ISO8601DateStaticCodable>>
+    /// Optionally, encoded to and decoded from this format ISO 8601, using this key "apt_time".
+    @OptionalDateCoding<ISO8601>
     var appointmentTime: Date?
     
     /// Optionally, encoded to and decoded from this format "yyyy-MM-dd'T'HH:mm:ss".
-    @OptionalCoding<CodingUses<ISO8601NoTZCodable>>
+    @OptionalDateCoding<ISO8601NoTimeZone>
     var someOtherDate: Date?
 }
 

@@ -8,75 +8,52 @@
 import Foundation
 import SQLite3
 
-internal enum SQLiteError: Error {
+internal enum SQLiteError: Error, Equatable {
     case openDatabase(message: String)
     case prepareStatement(message: String)
     case execution(message: String)
     case binding(message: String)
-    case createTable(message: String)
+    case corruptRow(message: String)
     case databaseNotOpen
 }
 
-internal class SQLiteManager {
-    
+/// A thin wrapper over the SQLite3 C API.
+///
+/// `SQLiteManager` is deliberately not `Sendable`.  It is owned and serialized by an actor (see `TransferStore`), which is the
+/// only way it should be reached from concurrent code.
+internal final class SQLiteManager {
+
     //MARK: - SQLiteManager lifecycle
-    
+
     deinit {
-        self.closeDatabase()
+        self.close()
     }
-    
-    init() {
-        let appName = ProcessInfo.processInfo.processName
-        let rootPath = FileManager.default.urls(
-            for: .documentDirectory,
-            in: .userDomainMask
-        ).first!.absoluteURL.appendingPathComponent(appName)
-        
-        var path = rootPath.appendingPathComponent("HellfireMetaData")
-        path.appendPathExtension("sqlite")
-        do {
-            try self.fileManager.createDirectoryIfNeeded(at: rootPath)
-            try self.openDatabase(at: path)
-            try self.initializeDatabase()
-            print("Hellfire Metadata path: \(path.path(percentEncoded: false))")
-        } catch {
-            fatalError("Unable to create Hellfire metadata database: \(error)")
+
+    /// Opens (or creates) the database at the specified file URL.
+    /// - Parameter databaseURL: File URL of the database.  The parent directory must already exist.
+    /// - Throws: `SQLiteError.openDatabase` if the database cannot be opened.
+    init(databaseURL: URL) throws {
+        self.databaseURL = databaseURL
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        var handle: OpaquePointer?
+        let result = sqlite3_open_v2(databaseURL.path(percentEncoded: false), &handle, flags, nil)
+        guard result == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "sqlite3_open_v2 returned \(result)"
+            sqlite3_close(handle)
+            throw SQLiteError.openDatabase(message: message)
         }
+        self.dbHandle = handle
+
+        // Write-ahead logging keeps readers and the writer from blocking each other and survives abrupt termination.
+        try self.execute("PRAGMA journal_mode=WAL;")
+        try self.execute("PRAGMA foreign_keys=ON;")
     }
 
     //MARK: - Private API
-    
+
     private var dbHandle: OpaquePointer?
-    private let tbl_RequestItem = "RequestItem"
-    private let col_RequestIdentifier = "RequestIdentifier"
-    private let col_TaskIdentifier = "TaskIdentifier"
-    private let col_StreamBodyURL = "StreamBodyURL"
-    private let col_RequestDate = "RequestDate"
-    private var fileManager: FileManager = FileManager.default
     private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    
-    /// Creates the schema if not exists
-    private func initializeDatabase() throws {
-        guard self.dbHandle != nil else {
-            throw SQLiteError.databaseNotOpen
-        }
-        
-        let createTableSQL = """
-            CREATE TABLE IF NOT EXISTS \(tbl_RequestItem) (
-                \(col_RequestIdentifier) TEXT PRIMARY KEY,
-                \(col_TaskIdentifier) INTEGER NOT NULL,
-                \(col_StreamBodyURL) TEXT,
-                \(col_RequestDate) REAL
-            );
-        """
-        
-        do {
-            try self.execute(sqlStatement: createTableSQL)
-        } catch {
-            throw SQLiteError.createTable(message: "Failed to create table [\(tbl_RequestItem)]: \(error)")
-        }
-    }
-    
+
     /// Retrieves the last error message from the SQLite database.
     private var errorMessage: String {
         if let db = self.dbHandle, let errorPointer = sqlite3_errmsg(db) {
@@ -86,71 +63,38 @@ internal class SQLiteManager {
         }
     }
 
-
-    /// Opens (or creates) an SQLite database at the specified path.
-    /// - Parameter path: File path to the database.
-    private func openDatabase(at fileURL: URL) throws {
-        if sqlite3_open(fileURL.path, &self.dbHandle) != SQLITE_OK {
-            defer {
-                sqlite3_close(self.dbHandle)
-                self.dbHandle = nil
-            }
-            throw SQLiteError.openDatabase(message: errorMessage)
-        }
-        //print("Successfully opened connection to database at \(fileURL.path).")
-    }
-    
-    /// Executes a SQL statement.
-    /// - Parameter sqlStatement: The SQL statement to execute.
-    private func execute(sqlStatement: String) throws {
+    private func prepare(_ sql: String, bindings: [String: (any Binding)?]) throws -> OpaquePointer? {
         guard let db = self.dbHandle else {
             throw SQLiteError.databaseNotOpen
         }
-        
-        var _stmtHandle: OpaquePointer?
-        if sqlite3_prepare_v2(db, sqlStatement, -1, &_stmtHandle, nil) != SQLITE_OK {
+
+        var stmtHandle: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &stmtHandle, nil) == SQLITE_OK else {
             throw SQLiteError.prepareStatement(message: errorMessage)
         }
-        defer { sqlite3_finalize(_stmtHandle) }
-        
-        if sqlite3_step(_stmtHandle) != SQLITE_DONE {
-            throw SQLiteError.execution(message: errorMessage)
+
+        do {
+            for (name, value) in bindings {
+                let idx = try self.index(for: name, stmtHandle: stmtHandle)
+                try self.bind(value, paramIdx: idx, stmtHandle: stmtHandle)
+            }
+        } catch {
+            sqlite3_finalize(stmtHandle)
+            throw error
         }
-        //print("Successfully executed statement: \(sqlStatement)")
-    }
-    
-    /// Closes the database connection.
-    private func closeDatabase() {
-        if let _db = self.dbHandle {
-            sqlite3_close(_db)
-            self.dbHandle = nil
-            //print("Database connection closed.")
-        }
+        return stmtHandle
     }
 
-    private func parameterize(for parameter: String) -> String {
-        var modifiedParameter = parameter
-        if !modifiedParameter.hasPrefix(":") {
-            modifiedParameter =  ":\(modifiedParameter)"
-        }
-        return modifiedParameter
-    }
-    
-    private func bindParameter(value: Binding?, columnName: String, stmtHandle: OpaquePointer?) throws {
-        let idx = try self.index(for: columnName, stmtHandle: stmtHandle)
-        try self.bind(value, paramIdx: idx, stmtHandle: stmtHandle)
-    }
-    
     private func index(for parameter: String, stmtHandle: OpaquePointer?) throws -> Int32 {
-        let modifiedParameter = self.parameterize(for: parameter)
+        let modifiedParameter = Self.parameter(parameter)
         let idx = sqlite3_bind_parameter_index(stmtHandle, modifiedParameter)
         guard idx > 0 else {
             throw SQLiteError.binding(message: "Parameter \(modifiedParameter) not found.")
         }
         return idx
     }
-    
-    private func bind(_ value: Binding?, paramIdx: Int32, stmtHandle: OpaquePointer?) throws {
+
+    private func bind(_ value: (any Binding)?, paramIdx: Int32, stmtHandle: OpaquePointer?) throws {
         switch value {
             case .none:
                 sqlite3_bind_null(stmtHandle, paramIdx)
@@ -172,134 +116,115 @@ internal class SQLiteManager {
                 throw SQLiteError.binding(message: "Failed to bind \(value)")
         }
     }
-    
-    private func getSQLString(from statement: OpaquePointer?) -> String? {
-        guard let statement = statement else {
-            return nil
-        }
-        
-        // Get the expanded SQL string
-        if let cString = sqlite3_expanded_sql(statement) {
-            let sqlString = String(cString: cString)
-            sqlite3_free(cString) // Free the memory allocated by sqlite3_expanded_sql
-            return sqlString
-        }
-        
-        return nil
-    }
-    
+
     //MARK: - Internal API
-    
-    func insert(requestItem: RequestItem) throws {
-        guard let db = self.dbHandle else {
-            throw SQLiteError.databaseNotOpen
-        }
-        
-        let insertSQL = """
-        INSERT INTO \(tbl_RequestItem) (
-        \(col_RequestIdentifier), 
-        \(col_TaskIdentifier), 
-        \(col_StreamBodyURL), 
-        \(col_RequestDate)
-        )
-        VALUES (
-        \(self.parameterize(for: col_RequestIdentifier)),
-        \(self.parameterize(for: col_TaskIdentifier)), 
-        \(self.parameterize(for: col_StreamBodyURL)), 
-        \(self.parameterize(for: col_RequestDate))
-        );
-        """
-        
-        // Prepare the statement
-        var stmtHandle: OpaquePointer?
-        guard sqlite3_prepare_v2(db, insertSQL, -1, &stmtHandle, nil) == SQLITE_OK else {
-            throw SQLiteError.prepareStatement(message: errorMessage)
-        }
-        
-        defer { sqlite3_finalize(stmtHandle) }
-        
-        // Bind parameters
-        try self.bindParameter(value: requestItem.requestIdentifier.uuidString, columnName: col_RequestIdentifier, stmtHandle: stmtHandle)
-        try self.bindParameter(value: requestItem.taskIdentifier, columnName: col_TaskIdentifier, stmtHandle: stmtHandle)
-        try self.bindParameter(value: requestItem.streamBodyURL?.absoluteString, columnName: col_StreamBodyURL, stmtHandle: stmtHandle)
-        try self.bindParameter(value: Date.now.timeIntervalSince1970, columnName: col_RequestDate, stmtHandle: stmtHandle)
 
-        //print(getSQLString(from: stmtHandle) ?? "No statement")
-        
-        // Execute the query
-        guard sqlite3_step(stmtHandle) == SQLITE_DONE else {
+    /// The file URL of the open database.
+    let databaseURL: URL
+
+    /// Returns the named-parameter form of a column name, e.g. `RequestID` -> `:RequestID`.
+    static func parameter(_ name: String) -> String {
+        name.hasPrefix(":") ? name : ":\(name)"
+    }
+
+    /// Executes a statement that does not return rows (rows, if any, are ignored).
+    /// - Parameters:
+    ///   - sql: The SQL statement.
+    ///   - bindings: Named parameter values keyed by parameter name, with or without the leading `:`.
+    func execute(_ sql: String, bindings: [String: (any Binding)?] = [:]) throws {
+        let stmtHandle = try self.prepare(sql, bindings: bindings)
+        defer { sqlite3_finalize(stmtHandle) }
+
+        var result = sqlite3_step(stmtHandle)
+        while result == SQLITE_ROW {
+            result = sqlite3_step(stmtHandle)
+        }
+        guard result == SQLITE_DONE else {
             throw SQLiteError.execution(message: errorMessage)
         }
-        //print("Inserted into \(requestItemTableName)")
     }
-    
-    func fetchRequestItem(byId requestIdentifier: RequestTaskIdentifier) throws -> RequestItem? {
-        guard let db = self.dbHandle else {
-            throw SQLiteError.databaseNotOpen
-        }
-        
-        let querySQL = """
-        SELECT \(col_RequestIdentifier), \(col_TaskIdentifier), \(col_StreamBodyURL), \(col_RequestDate) 
-        FROM \(tbl_RequestItem) 
-        WHERE \(col_RequestIdentifier) = \(self.parameterize(for: col_RequestIdentifier));
-        """
 
-        var stmtHandle: OpaquePointer?
-        if sqlite3_prepare_v2(db, querySQL, -1, &stmtHandle, nil) != SQLITE_OK {
-            throw SQLiteError.prepareStatement(message: errorMessage)
-        }
+    /// Executes a query and maps every returned row.
+    /// - Parameters:
+    ///   - sql: The SQL query.
+    ///   - bindings: Named parameter values.
+    ///   - map: Converts a row to a value.  Throw `SQLiteError.corruptRow` if the row can't be converted.
+    func query<T>(_ sql: String,
+                  bindings: [String: (any Binding)?] = [:],
+                  map: (SQLiteRow) throws -> T) throws -> [T] {
+        let stmtHandle = try self.prepare(sql, bindings: bindings)
         defer { sqlite3_finalize(stmtHandle) }
-        
-        // Bind the requestIdentifier parameter
-        try self.bindParameter(value: requestIdentifier.uuidString, columnName: col_RequestIdentifier, stmtHandle: stmtHandle)
-        
-        //print(getSQLString(from: stmtHandle) ?? "No statement")
-        
-        // Execute the query and map to RequestItem
-        guard sqlite3_step(stmtHandle) == SQLITE_ROW else {
-            return nil  // No record found
-        }
-        
-        let idString = String(cString: sqlite3_column_text(stmtHandle, 0))
-        let taskIdentifier = sqlite3_column_int(stmtHandle, 1)
-        let streamBodyURLString = sqlite3_column_text(stmtHandle, 2)
-        let streamBodyURL = streamBodyURLString != nil ? URL(string: String(cString: streamBodyURLString!)) : nil
-        let requestDateSince1970 = sqlite3_column_double(stmtHandle, 3)
-        let requestDate = Date(timeIntervalSince1970: requestDateSince1970)
-        
-        return RequestItem(requestIdentifier: UUID(uuidString: idString)!,
-                           taskIdentifier: Int(taskIdentifier),
-                           streamBodyURL: streamBodyURL,
-                           requestDate: requestDate)
-    }
-    
-    func deleteRequestItem(byId requestIdentifier: RequestTaskIdentifier) throws {
-        guard let db = self.dbHandle else {
-            throw SQLiteError.databaseNotOpen
-        }
-        
-        let deleteSQL = """
-        DELETE FROM \(tbl_RequestItem) 
-        WHERE \(col_RequestIdentifier) = \(self.parameterize(for: col_RequestIdentifier));
-        """
-        
-        var stmtHandle: OpaquePointer?
-        if sqlite3_prepare_v2(db, deleteSQL, -1, &stmtHandle, nil) != SQLITE_OK {
-            throw SQLiteError.prepareStatement(message: errorMessage)
-        }
-        defer { sqlite3_finalize(stmtHandle) }
-        
-        // Bind the requestIdentifier
-        try self.bindParameter(value: requestIdentifier.uuidString,
-                               columnName: col_RequestIdentifier,
-                               stmtHandle: stmtHandle)
-        
-        //print(getSQLString(from: stmtHandle) ?? "No statement")
 
-        // Execute the query
-        guard sqlite3_step(stmtHandle) == SQLITE_DONE else {
+        var rows: [T] = []
+        var result = sqlite3_step(stmtHandle)
+        while result == SQLITE_ROW {
+            rows.append(try map(SQLiteRow(stmtHandle: stmtHandle)))
+            result = sqlite3_step(stmtHandle)
+        }
+        guard result == SQLITE_DONE else {
             throw SQLiteError.execution(message: errorMessage)
         }
-        //print("RequestItem deleted.")
+        return rows
+    }
+
+    /// Runs `body` inside a transaction, rolling back if it throws.
+    func transaction(_ body: () throws -> Void) throws {
+        try self.execute("BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            try body()
+            try self.execute("COMMIT;")
+        } catch {
+            try? self.execute("ROLLBACK;")
+            throw error
+        }
+    }
+
+    /// The schema version stored in the database header (`PRAGMA user_version`).
+    func userVersion() throws -> Int {
+        let versions = try self.query("PRAGMA user_version;") { Int($0.int64(at: 0)) }
+        return versions.first ?? 0
+    }
+
+    /// Sets the schema version stored in the database header.
+    func setUserVersion(_ version: Int) throws {
+        try self.execute("PRAGMA user_version = \(version);")
+    }
+
+    /// Returns true if a table with the name exists.
+    func tableExists(_ name: String) throws -> Bool {
+        let rows = try self.query("SELECT name FROM sqlite_master WHERE type='table' AND name=:name;",
+                                  bindings: ["name": name]) { $0.string(at: 0) }
+        return rows.isEmpty == false
+    }
+
+    /// Closes the database connection.
+    func close() {
+        if let db = self.dbHandle {
+            sqlite3_close_v2(db)
+            self.dbHandle = nil
+        }
+    }
+}
+
+/// A read-only view of the current row of a statement, valid only inside the `query` map closure.
+internal struct SQLiteRow {
+
+    fileprivate let stmtHandle: OpaquePointer?
+
+    func isNull(at column: Int32) -> Bool {
+        sqlite3_column_type(stmtHandle, column) == SQLITE_NULL
+    }
+
+    func string(at column: Int32) -> String? {
+        guard let text = sqlite3_column_text(stmtHandle, column) else { return nil }
+        return String(cString: text)
+    }
+
+    func int64(at column: Int32) -> Int64 {
+        sqlite3_column_int64(stmtHandle, column)
+    }
+
+    func double(at column: Int32) -> Double {
+        sqlite3_column_double(stmtHandle, column)
     }
 }

@@ -16,10 +16,10 @@ struct ProductElement: JSONSerializable {
     let description: String?
     let images: [String]
     
-    @OptionalCoding<CodingUses<ISO8601DateStaticCodable>>
+    @OptionalDateCoding<ISO8601Fractional>
     var creationAt: Date?
     
-    @OptionalCoding<CodingUses<ISO8601DateStaticCodable>>
+    @OptionalDateCoding<ISO8601Fractional>
     var updatedAt: Date?
     
     let category: Category

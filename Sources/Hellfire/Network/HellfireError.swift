@@ -12,11 +12,17 @@ public enum HellfireError: Error {
     /// General error occurred.
     case generalError
 
+    /// The server responded with a status code outside of 200...299.
+    case httpStatus(StatusCode?)
+
+    /// The server response was not an `HTTPURLResponse`.
+    case invalidResponse
+
     /// Multipart form encoding failed.
     case multipartEncodingFailed(reason: MultipartEncodingFailureReason)
     
     /// The underlying reason the `.multipartEncodingFailed` error occurred.
-    public enum MultipartEncodingFailureReason {
+    public enum MultipartEncodingFailureReason: Sendable {
         /// The `fileURL` provided for reading an encodable form part isn't a file `URL`.
         case formPartURLInvalid(url: URL)
         /// The filename of the `fileURL` provided has either an empty `lastPathComponent` or `pathExtension.
@@ -43,11 +49,6 @@ public enum HellfireError: Error {
         case outputStreamWriteFailed(error: Error)
         /// The attempt to read an encoded form part `InputStream` failed with underlying system error.
         case inputStreamReadFailed(error: Error)
-    }
-    
-    /// The URLSessionTask was unable to be created.  Specific reasons, if known, will be in the ServiceError response.
-    public enum ServiceRequestError: Error {
-        case unableToCreateTask(result: RequestResult)
     }
     
     /// An asynchronous task has been canceled.

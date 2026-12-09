@@ -1,13 +1,14 @@
-// swift-tools-version:5.9
+// swift-tools-version:6.2
 // The swift-tools-version declares the minimum version of Swift required to build this package.
 
 import PackageDescription
 
 let package = Package(
     name: "Hellfire",
-    platforms: [.macOS(PackageDescription.SupportedPlatform.MacOSVersion.v14),
-                .iOS(PackageDescription.SupportedPlatform.IOSVersion.v16),
-                .tvOS(PackageDescription.SupportedPlatform.TVOSVersion.v16)
+    platforms: [.macOS(.v26),
+                .iOS(.v26),
+                .tvOS(.v26),
+                .visionOS(.v26)
     ],
     products: [
         // Products define the executables and libraries produced by a package, and make them visible to other packages.
@@ -15,10 +16,6 @@ let package = Package(
             name: "Hellfire"
             , targets: ["Hellfire"]
         ),
-    ],
-    dependencies: [
-        // Dependencies declare other packages that this package depends on.
-        // .package(url: /* package url */, from: "1.0.0"),
     ],
     targets: [
         // Targets are the basic building blocks of a package. A target can define a module or a test suite.
@@ -30,10 +27,6 @@ let package = Package(
             , linkerSettings: [
                 .linkedLibrary("sqlite3") // Link the SQLite3 system library
             ]
-//            , swiftSettings: [
-//                .define("PRODUCTION", .when(configuration: .release)),
-//                .define("SANDBOX", .when(configuration: .debug))
-//            ]
         ),
         .testTarget(
             name: "HellfireTests"
@@ -45,5 +38,6 @@ let package = Package(
                           .process("TestData/ProductsResponse.json"),
                           .process("TestData/Dog.jpeg")]
         ),
-    ]
+    ],
+    swiftLanguageModes: [.v6]
 )

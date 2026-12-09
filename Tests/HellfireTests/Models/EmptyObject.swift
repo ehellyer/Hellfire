@@ -14,6 +14,6 @@ struct EmptyObject: JSONSerializable {
     
     var propertyTwo: String?
     
-    @OptionalCoding<CodingUses<ISO8601DateStaticCodable>>
+    @OptionalDateCoding<ISO8601>
     var propertyThree: Date?
 }

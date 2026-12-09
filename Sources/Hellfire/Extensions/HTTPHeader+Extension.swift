@@ -113,6 +113,12 @@ extension HTTPHeader {
         HTTPHeader(name: "User-Agent", value: value)
     }
 
+    /// Returns the response headers of an `HTTPURLResponse`.
+    static func headers(from response: HTTPURLResponse?) -> [HTTPHeader] {
+        guard let fields = response?.allHeaderFields else { return [] }
+        return fields.map { HTTPHeader(name: "\($0.key)", value: "\($0.value)") }
+    }
+
     ///Returns the header as a `String` as used by a request in the format of <name>: <value>.
     public var stringEncoding: String {
         return "\(self.name): \(self.value)"

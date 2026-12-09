@@ -15,15 +15,18 @@ import CoreServices
 
 /// MultipartFormData is used to construct the body of a multipart/form-data request.
 ///
+/// - Important: Form parts are read from `InputStream`s, which can only be consumed once.  Call `encode()` or
+///   `writeEncodedData(to:)` once per instance; build a new instance to encode the same content again.
+///
 /// For more information on `multipart/form-data` in general, please refer to RFC-7578 (which supersedes RFC-2388) and RFC-2045 specs as well and the w3 form documentation.
 /// - [https://tools.ietf.org/html/rfc7578](https://tools.ietf.org/html/rfc7578)
 /// - [https://www.ietf.org/rfc/rfc2388.txt](https://www.ietf.org/rfc/rfc2388.txt)
 /// - [https://www.ietf.org/rfc/rfc2045.txt](https://www.ietf.org/rfc/rfc2045.txt)
 /// - [https://tools.ietf.org/html/rfc2046](https://tools.ietf.org/html/rfc2046)
 /// - [https://www.w3.org/TR/html401/interact/forms.html#h-17.13](https://www.w3.org/TR/html401/interact/forms.html#h-17.13)]
-public class MultipartFormData {
+public final class MultipartFormData {
     
-    private class FormPart {
+    private final class FormPart {
         let headers: [HTTPHeader]
         let inputStream: InputStream
         let contentLength: UInt64
@@ -225,12 +228,26 @@ public class MultipartFormData {
     public let fileManager: FileManager
     
     /// Returns the `Content-Type` header as `multipart/form-data`, including the boundary identifier.
-    public lazy var contentType: HTTPHeader = HTTPHeader.contentType.withValue("multipart/form-data; boundary=\(self.boundary)")
+    public var contentType: HTTPHeader { HTTPHeader.contentType.withValue("multipart/form-data; boundary=\(self.boundary)") }
 
-    /// Returns the `Content-Length` header with a total byte count of all the form parts used to generate the `multipart/form-data` not including the boundaries.
+    /// Returns the `Content-Length` header with the total byte count of the encoded body, including boundaries and part headers.
     public var contentLength: HTTPHeader {
-        let _contentLength: UInt64 = self.formParts.reduce(0) { $0 + $1.contentLength }
-        return HTTPHeader.contentLength(_contentLength)
+        HTTPHeader.contentLength(self.encodedLength)
+    }
+
+    /// The exact number of bytes produced by `encode()` / `writeEncodedData(to:)`.
+    public var encodedLength: UInt64 {
+        var total: UInt64 = 0
+        for (index, formPart) in self.formParts.enumerated() {
+            let boundary = (index == 0) ? self.initialBoundary : self.encapsulatedBoundary
+            total += UInt64(boundary.count)
+            total += UInt64(self.encodeHeaders(for: formPart).count)
+            total += formPart.contentLength
+        }
+        if self.formParts.isEmpty == false {
+            total += UInt64(self.finalBoundary.count)
+        }
+        return total
     }
     
     /// Encodes all appended form parts into a single `Data` value.
