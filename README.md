@@ -54,7 +54,7 @@ Hellfire 5 is written for the Swift 6 language mode: sessions, transfer managers
 ## 📦 Installation
 
 ```swift
-.package(url: "https://github.com/ehellyer/HellfireSwiftPackage.git", from: "5.0.0")
+.package(url: "https://github.com/ehellyer/Hellfire.git", from: "5.0.0")
 ```
 
 ## 🚀 Usage
