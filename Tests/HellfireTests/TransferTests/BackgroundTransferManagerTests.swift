@@ -284,10 +284,17 @@ struct BackgroundTransferManagerTests {
     }
 
     @Test("The background events completion handler runs on the main actor once")
+    @MainActor
     func backgroundEventsHandler() async throws {
         let manager = try makeManager()
         let calls = CallCounter()
-        manager.setBackgroundEventsCompletionHandler {
+
+        // Mirrors UIApplicationDelegate, which receives a plain, non-Sendable `() -> Void`.  This must compile.
+        @MainActor
+        func handleEventsForBackgroundURLSession(completionHandler: @escaping () -> Void) {
+            manager.setBackgroundEventsCompletionHandler(completionHandler)
+        }
+        handleEventsForBackgroundURLSession {
             MainActor.assertIsolated()
             calls.increment()
         }

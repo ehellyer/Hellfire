@@ -10,7 +10,7 @@ import Foundation
 
 /// Represents a logical environment (e.g., development, staging, production) used within the application context.
 /// Conforms to `Identifiable` for use in SwiftUI and `Hashable` for collection operations.
-public struct Environment: Identifiable, JSONSerializable, Hashable {
+public struct Environment: Identifiable, JSONSerializable, Hashable, Sendable {
     
     /// Initializes a new instance of `Environment`
     /// - Parameters:

@@ -8,7 +8,7 @@
 
 /// A repository that manages a collection of `HostGroup`s, allowing resolution of host configurations across multiple environments.
 /// Useful for managing service endpoints in development, staging, and production.
-public struct HostRepository: JSONSerializable {
+public struct HostRepository: JSONSerializable, Sendable {
     
     public init(environments: [Environment]) {
         self.environments = environments

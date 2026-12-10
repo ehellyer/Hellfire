@@ -28,7 +28,6 @@ internal final class TransferCoordinator: Sendable {
         var stagedDownloads: [TransferID: URL] = [:]
         var pausing: Set<TransferID> = []
         var control: TransferControl = .detached
-        var backgroundEventsCompletion: (@MainActor @Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
@@ -75,9 +74,8 @@ internal final class TransferCoordinator: Sendable {
         state.withLock { $0.control = control }
     }
 
-    func setBackgroundEventsCompletion(_ handler: @escaping @MainActor @Sendable () -> Void) {
-        state.withLock { $0.backgroundEventsCompletion = handler }
-    }
+    /// Holds the system's background events completion handler on the main actor.
+    let backgroundEvents = BackgroundEventsCompletion()
 
     /// Returns the existing task or creates one (used for new transfers and transfers restored after relaunch).
     @discardableResult
@@ -223,13 +221,32 @@ internal final class TransferCoordinator: Sendable {
 
     /// Called when the system has delivered every queued event for the background session.
     func didFinishEvents() {
-        let handler = state.withLock { state in
-            defer { state.backgroundEventsCompletion = nil }
-            return state.backgroundEventsCompletion
+        let backgroundEvents = self.backgroundEvents
+        Task { @MainActor in
+            backgroundEvents.fire()
         }
-        if let handler {
-            Task { @MainActor in handler() }
-        }
+    }
+}
+
+/// Main-actor storage for the completion handler UIKit passes to
+/// `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.  Keeping it isolated to the main actor lets
+/// the app hand over UIKit's plain (non-`Sendable`) closure directly.
+@MainActor
+internal final class BackgroundEventsCompletion: Sendable {
+
+    nonisolated init() {}
+
+    private var handler: (() -> Void)?
+
+    func set(_ handler: @escaping () -> Void) {
+        self.handler = handler
+    }
+
+    /// Calls and clears the handler.  Later calls do nothing until a new handler is set.
+    func fire() {
+        let handler = self.handler
+        self.handler = nil
+        handler?()
     }
 }
 

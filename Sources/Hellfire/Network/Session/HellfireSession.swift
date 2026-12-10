@@ -94,11 +94,18 @@ public final class HellfireSession: Sendable {
     }
 
     /// Sends the request and validates the HTTP status.
-    private func send(_ urlRequest: URLRequest, for request: NetworkRequest) async throws(ServiceError) -> DataResponse {
+    /// - Parameter uploadFileURL: When set, the request is sent as an upload task streaming the body from this file.
+    private func send(_ urlRequest: URLRequest,
+                      for request: NetworkRequest,
+                      uploadFileURL: URL? = nil) async throws(ServiceError) -> DataResponse {
         let data: Data
         let urlResponse: URLResponse
         do {
-            (data, urlResponse) = try await urlSession.data(for: urlRequest)
+            if let uploadFileURL {
+                (data, urlResponse) = try await urlSession.upload(for: urlRequest, fromFile: uploadFileURL)
+            } else {
+                (data, urlResponse) = try await urlSession.data(for: urlRequest)
+            }
         } catch {
             throw await fail(ServiceError(requestURL: request.url, error: error, statusCode: nil, responseBody: nil), for: request)
         }
@@ -131,6 +138,23 @@ public final class HellfireSession: Sendable {
             await observer.didFail(error, for: request)
         }
         return error
+    }
+
+    /// Decodes a successful response, reporting decoding failures as `ServiceError`.
+    private func decodeValue<T: JSONSerializable>(_ type: T.Type,
+                                                  from response: DataResponse,
+                                                  for request: NetworkRequest,
+                                                  codingUserInfo: [CodingUserInfoKey: any Sendable]) async throws(ServiceError) -> T {
+        do {
+            return try T.initialize(jsonData: response.body, codingUserInfo: codingUserInfo)
+        } catch {
+            throw await fail(ServiceError(requestURL: request.url,
+                                          error: error,
+                                          statusCode: response.statusCode,
+                                          responseHeaders: response.headers,
+                                          responseBody: response.body),
+                             for: request)
+        }
     }
 
     private func cacheKey(for urlRequest: URLRequest, request: NetworkRequest) -> String? {
@@ -171,7 +195,7 @@ public final class HellfireSession: Sendable {
     /// - Throws: `ServiceError`.  Decoding failures carry a `JSONSerializableError.decodingError` describing the path and reason.
     public func decode<T: JSONSerializable>(_ request: NetworkRequest,
                                             as type: T.Type = T.self,
-                                            codingUserInfo: [CodingUserInfoKey: any Sendable] = [:]) async throws(ServiceError) -> JSONResponse<T> {
+                                            codingUserInfo: [CodingUserInfoKey: any Sendable] = [:]) async throws(ServiceError) -> sending JSONResponse<T> {
         let urlRequest = try await prepare(request)
         let key = cacheKey(for: urlRequest, request: request)
 
@@ -182,21 +206,52 @@ public final class HellfireSession: Sendable {
         }
 
         let response = try await send(urlRequest, for: request)
-        let value: T
-        do {
-            value = try T.initialize(jsonData: response.body, codingUserInfo: codingUserInfo)
-        } catch {
-            throw await fail(ServiceError(requestURL: request.url,
-                                          error: error,
-                                          statusCode: response.statusCode,
-                                          responseHeaders: response.headers,
-                                          responseBody: response.body),
-                             for: request)
-        }
+        let value = try await decodeValue(T.self, from: response, for: request, codingUserInfo: codingUserInfo)
 
         if let key {
             configuration.cacheStore?.store(response.body, forKey: key, policy: request.cachePolicyType)
         }
+        return JSONResponse(headers: response.headers, statusCode: response.statusCode, value: value)
+    }
+
+    /// Uploads a multipart form in the foreground and returns the raw response.
+    ///
+    /// Use this for small forms that need an immediate response while the app is active.  For large files, or uploads that must
+    /// continue while the app is suspended, use `BackgroundTransferManager.upload(multipart:to:)`.
+    ///
+    /// The form is streamed to a temporary file and uploaded from there, so memory use stays small.  The request's
+    /// `Content-Type` is replaced with the form's `multipart/form-data` boundary, and its `body` and cache policy are ignored
+    /// (uploads are never cached).
+    /// - Throws: `ServiceError`.  Form encoding failures carry a `HellfireError.multipartEncodingFailed`.
+    public func upload(multipart form: sending MultipartFormData,
+                       to request: NetworkRequest) async throws(ServiceError) -> DataResponse {
+        var request = request
+        request.body = nil
+        request.cachePolicyType = .doNotCache
+        request.headers.removeAll { $0.name.caseInsensitiveCompare("Content-Type") == .orderedSame }
+        request.headers.append(form.contentType)
+
+        let bodyFileURL = FileManager.default.temporaryDirectory.appending(component: "Hellfire-\(UUID().uuidString).multipart")
+        defer { try? FileManager.default.removeItem(at: bodyFileURL) }
+        do {
+            try form.writeEncodedData(to: bodyFileURL)
+        } catch {
+            throw await fail(ServiceError(requestURL: request.url, error: error, statusCode: nil, responseBody: nil), for: request)
+        }
+
+        let urlRequest = try await prepare(request)
+        return try await send(urlRequest, for: request, uploadFileURL: bodyFileURL)
+    }
+
+    /// Uploads a multipart form in the foreground and decodes the response body as `T`.
+    ///
+    /// See `upload(multipart:to:)` for details.
+    public func upload<T: JSONSerializable>(multipart form: sending MultipartFormData,
+                                            to request: NetworkRequest,
+                                            as type: T.Type = T.self,
+                                            codingUserInfo: [CodingUserInfoKey: any Sendable] = [:]) async throws(ServiceError) -> sending JSONResponse<T> {
+        let response = try await upload(multipart: form, to: request)
+        let value = try await decodeValue(T.self, from: response, for: request, codingUserInfo: codingUserInfo)
         return JSONResponse(headers: response.headers, statusCode: response.statusCode, value: value)
     }
 

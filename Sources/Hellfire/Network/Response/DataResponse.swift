@@ -40,7 +40,7 @@ public struct DataResponse: Sendable {
 }
 
 /// Represents the successful result of a data task decoded into a `JSONSerializable` type.
-public struct JSONResponse<T: JSONSerializable>: Sendable {
+public struct JSONResponse<T: JSONSerializable> {
 
     /// Creates an instance of `JSONResponse<T>`
     /// - Parameters:
@@ -70,3 +70,7 @@ public struct JSONResponse<T: JSONSerializable>: Sendable {
     /// `true` when the response was served from the disk cache rather than the network.
     public let isCached: Bool
 }
+
+/// `JSONResponse` is `Sendable` when its value is.  Non-`Sendable` values (e.g. SwiftData `@Model` classes) are handed to the
+/// caller as `sending` results instead.
+extension JSONResponse: Sendable where T: Sendable {}

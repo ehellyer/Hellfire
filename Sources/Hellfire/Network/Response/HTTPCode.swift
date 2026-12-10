@@ -14,7 +14,7 @@ public typealias StatusCode = Int
 /// Common HTTP status codes
 ///
 /// Code definitions are [linked here.](http://www.iana.org/assignments/http-status-codes)
-public enum HTTPCode: StatusCode, JSONSerializable {
+public enum HTTPCode: StatusCode, JSONSerializable, Sendable {
     
     
     //MARK: - 1xx Informational

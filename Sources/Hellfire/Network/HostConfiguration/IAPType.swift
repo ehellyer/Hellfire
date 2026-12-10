@@ -10,7 +10,7 @@ import Foundation
 
 /// Represents common Internet Application Protocols used for communication over a network.
 /// Each case corresponds to a protocol identified by its standard URI scheme.
-public enum IAPType: String, JSONSerializable {
+public enum IAPType: String, JSONSerializable, Sendable {
     
     /// HyperText Transfer Protocol
     case http = "http"

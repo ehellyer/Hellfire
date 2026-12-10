@@ -10,7 +10,7 @@ import Foundation
 
 /// Represents the configuration details for a host, including protocol, host address, port, and relative path.
 /// Useful for constructing fully qualified URLs in a configurable manner.
-public struct Host: JSONSerializable {
+public struct Host: JSONSerializable, Sendable {
     
     /// Initializes a new instance of `HostConfiguration`.
     ///

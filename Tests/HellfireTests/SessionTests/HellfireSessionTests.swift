@@ -284,6 +284,94 @@ struct HellfireSessionTests {
         #expect(String(decoding: bobResponse.body, as: UTF8.self) == "Bearer bob")
     }
 
+    //MARK: - Foreground multipart upload
+
+    /// Reads the request body, which URL loading delivers as a stream for upload tasks.
+    private static func body(of request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+
+    private func makeForm() -> MultipartFormData {
+        let form = MultipartFormData(boundary: "fg-boundary")
+        form.append(Data("A caption".utf8), withName: "caption")
+        form.append(Data([0xFF, 0xD8, 0xFF]), withName: "photo", fileName: "photo.jpg", mimeType: "image/jpeg")
+        return form
+    }
+
+    @Test("upload(multipart:) sends the encoded form with a multipart Content-Type and decodes the response")
+    func foregroundMultipart() async throws {
+        struct UploadReceipt: JSONSerializable { let bytes: Int }
+        let base = StubURLProtocol.register { request in
+            .init(statusCode: 201, body: Data(#"{"bytes":\#(Self.body(of: request).count)}"#.utf8))
+        }
+        let expectedLength = makeForm().encodedLength
+        let session = makeStubSession(cacheStore: SpyCacheStore())
+        let request = NetworkRequest(url: base.appending(path: "photos"),
+                                     method: .post,
+                                     cachePolicyType: .hour,
+                                     headers: [.contentType.applicationJSON])
+
+        let response = try await session.upload(multipart: makeForm(), to: request, as: UploadReceipt.self)
+
+        #expect(response.statusCode == 201)
+        #expect(response.value.bytes == Int(expectedLength), "The server must receive the full encoded form")
+        let sent = try #require(StubURLProtocol.requests(for: base).first)
+        #expect(sent.httpMethod == "POST")
+        #expect(sent.value(forHTTPHeaderField: "Content-Type") == "multipart/form-data; boundary=fg-boundary")
+    }
+
+    @Test("upload(multipart:) runs interceptors, is never cached, and throws for non-2xx")
+    func foregroundMultipartFailure() async throws {
+        let base = StubURLProtocol.register { _ in .init(statusCode: 413, body: Data("too big".utf8)) }
+        let cache = SpyCacheStore()
+        let session = makeStubSession(cacheStore: cache, interceptors: [HeaderInterceptor(header: .authorization(bearerToken: "t"))])
+
+        let error = await #expect(throws: ServiceError.self) {
+            _ = try await session.upload(multipart: makeForm(), to: NetworkRequest(url: base, method: .post, cachePolicyType: .day))
+        }
+        #expect(error?.statusCode == 413)
+        #expect(error?.responseBody == Data("too big".utf8))
+        #expect(StubURLProtocol.requests(for: base).first?.value(forHTTPHeaderField: "Authorization") == "Bearer t")
+        #expect(cache.stores.isEmpty && cache.loads.isEmpty)
+    }
+
+    @Test("upload(multipart:) reports form encoding errors without touching the network")
+    func foregroundMultipartEncodingError() async throws {
+        let base = StubURLProtocol.register { _ in .init() }
+        let error = await #expect(throws: ServiceError.self) {
+            // The form is `sending`, so it is created inside the closure that hands it off.
+            let form = MultipartFormData()
+            form.append(URL(filePath: "/tmp/hellfire-missing-file.jpg"), withName: "photo")
+            _ = try await makeStubSession().upload(multipart: form, to: NetworkRequest(url: base, method: .post))
+        }
+        #expect(error?.error is HellfireError)
+        #expect(StubURLProtocol.requests(for: base).isEmpty)
+    }
+
+    @Test("upload(multipart:) removes its temporary body file")
+    func foregroundMultipartCleansUp() async throws {
+        let base = StubURLProtocol.register { _ in .init() }
+        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? [])
+            .filter { $0.hasSuffix(".multipart") }
+
+        _ = try await makeStubSession().upload(multipart: makeForm(), to: NetworkRequest(url: base, method: .post))
+
+        let after = Set((try? FileManager.default.contentsOfDirectory(atPath: NSTemporaryDirectory())) ?? [])
+            .filter { $0.hasSuffix(".multipart") }
+        #expect(after.subtracting(before).isEmpty)
+    }
+
     //MARK: - Shared instance
 
     @Test("The shared session is usable from concurrent tasks")

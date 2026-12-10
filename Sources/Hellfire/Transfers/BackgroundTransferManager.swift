@@ -415,10 +415,12 @@ public final class BackgroundTransferManager: Sendable {
         downloadTask.resume()
     }
 
-    /// Stores the completion handler from `application(_:handleEventsForBackgroundURLSession:completionHandler:)`.
+    /// Stores the completion handler from `application(_:handleEventsForBackgroundURLSession:completionHandler:)` (or a
+    /// continuation resume from SwiftUI's `.backgroundTask(.urlSession(_:))`).
     /// Hellfire calls it on the main actor once the system has delivered every queued event for this session.
-    public func setBackgroundEventsCompletionHandler(_ handler: @escaping @MainActor @Sendable () -> Void) {
-        coordinator.setBackgroundEventsCompletion(handler)
+    @MainActor
+    public func setBackgroundEventsCompletionHandler(_ handler: @escaping () -> Void) {
+        coordinator.backgroundEvents.set(handler)
     }
 
     /// Cancels all transfers and invalidates the session.  The identifier becomes available for a new manager.

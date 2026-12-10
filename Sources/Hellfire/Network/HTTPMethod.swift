@@ -12,7 +12,7 @@ import Foundation
 /// These methods indicate the desired action to be performed on a given resource in HTTP requests.
 ///
 /// Conforms to `Hashable` and `JSONSerializable` for use in collections and JSON representations.
-public enum HTTPMethod: String, Hashable, JSONSerializable {
+public enum HTTPMethod: String, Hashable, JSONSerializable, Sendable {
     
     /// The `GET` method requests a representation of the specified resource.
     /// Requests using GET should only retrieve data and must not have side effects.

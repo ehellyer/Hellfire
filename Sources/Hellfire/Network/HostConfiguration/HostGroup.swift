@@ -12,7 +12,7 @@ import Foundation
 /// Each group contains the same logical host (e.g., a service endpoint), but with different settings per environment (e.g., dev, test, production).
 ///
 /// For example, a `HostGroup` for a "DataService" might contain host configurations for dev (`https://dev.api.com`), test (`https://test.api.com`), and production (`https://api.com`).
-public struct HostGroup: Identifiable, Hashable, JSONSerializable {
+public struct HostGroup: Identifiable, Hashable, JSONSerializable, Sendable {
     
     // MARK: - Private API
     

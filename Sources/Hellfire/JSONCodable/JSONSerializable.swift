@@ -47,7 +47,7 @@ import Foundation
 ///     }
 /// }
 /// ```
-public protocol JSONSerializable: Codable, Sendable {
+public protocol JSONSerializable: Codable, SendableMetatype {
 
     /// The encoder/decoder configuration used by this type.  Defaults to `JSONCoderConfiguration.default`.
     static var coderConfiguration: JSONCoderConfiguration { get }
