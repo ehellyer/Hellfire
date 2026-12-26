@@ -10,8 +10,8 @@ struct JSONSerializableTests {
     @Test("nil and {} decode types whose properties are all optional")
     func emptyObjectDecoding() throws {
         _ = try EmptyObject.initialize(jsonData: nil)
-        _ = try EmptyObject.initialize(jsonData: Data("{}".utf8))
-        #expect(try EmptyObject().toJSONString() == "{}")
+        let eo = try EmptyObject.initialize(jsonData: Data("{}".utf8))
+        #expect(try eo.toJSONString() == "{}")
     }
 
     //MARK: - Person

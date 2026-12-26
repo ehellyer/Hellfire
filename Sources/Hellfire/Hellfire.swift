@@ -8,4 +8,4 @@
 import Foundation
 
 /// Current Hellfire version. Necessary since SPM doesn't use dynamic libraries.
-let version = "5.0.0"
+let version = "6.0.0"

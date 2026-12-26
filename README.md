@@ -702,14 +702,20 @@ func syncArticles(session: HellfireSession, context: ModelContext, url: URL) asy
 
 > **Name clashes:** in files that import SwiftUI, `Environment` is ambiguous with SwiftUI's property wrapper, and on macOS `Host` is ambiguous with Foundation's `Host`.  Qualify them as `Hellfire.Environment` and `Hellfire.Host`.
 
+Host groups are identified by `HostGroupId`, a strongly typed identifier.  Declare your groups once in an extension so each identifier's string lives in a single place:
+
 ```swift
+extension HostGroupId {
+    static let userService: HostGroupId = "UserService"
+}
+
 enum API {
     static let development = Hellfire.Environment(id: "dev", description: "Development")
     static let production = Hellfire.Environment(id: "prod", description: "Production")
 
     static func makeHosts() throws -> HostRepository {
-        var hosts = HostRepository(environments: [development, production])
-        var users = HostGroup(id: "UserService", environments: hosts.environments)
+        var hosts = try HostRepository(environments: [development, production])
+        var users = try HostGroup(id: .userService, environments: hosts.environments)
         try users.add(Hellfire.Host(protocol: .https, host: "dev-api.example.com", hostPath: "v1"), for: development)
         try users.add(Hellfire.Host(protocol: .https, host: "api.example.com", hostPath: "v1"), for: production)
         try hosts.add(hostGroup: users)
@@ -724,13 +730,21 @@ enum API {
 #endif
     }
 
-    static func baseURL(for group: String) throws -> URL {
-        let host = try makeHosts().resolveHost(in: group, for: current)
-        guard let url = URL(string: host.fullHostPath) else { throw URLError(.badURL) }
-        return url
+    // Usage: try API.baseURL(for: .userService)
+    static func baseURL(for group: HostGroupId) throws -> URL {
+        try makeHosts().resolveHost(in: group, for: current).baseURL
     }
 }
 ```
+
+`Host` is validated when it is created and when it is decoded, so an existing `Host` always has a well-formed `baseURL`.  The initializer throws `HostError` if the host isn't a valid host name, IPv4 address or bracketed IPv6 address (no scheme, port or path), if the port is outside `1...65535`, or if a path segment is `.`/`..` or contains characters not allowed in a URL path (whitespace, `?`, `#`, `%`, non-ASCII).  Host paths are normalized, so `"/api//v1/"` and `"api/v1"` are equivalent.
+
+The repository enforces the same rules whether you build it in code or decode it from JSON:
+
+- `Environment` and `HostGroupId` identifiers can't be empty or whitespace-only.  Environments are compared by `id` only, so `Environment(id: "prod")` matches `Environment(id: "prod", description: "Production")`.
+- Environment lists can't contain the same `id` twice (`HostRepositoryError.duplicateEnvironment`).
+- Host group ids are unique within a repository (`.hostGroupAlreadyExists`), and a group may only use the repository's environments (`.environmentNotInRepository`).
+- `resolveHost(in:for:)` throws `.groupNotFound`, `.invalidEnvironment` (the group doesn't declare that environment), or `.hostNotConfigured` (it does, but no host has been added for it).
 
 ## 🗂 Storage locations
 
